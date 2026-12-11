@@ -7,9 +7,12 @@ Hosts two ComfyUI workers behind one token-authed web proxy:
 - `ComfyMossWorker` — the MOSS-Image image (runpod/Dockerfile.moss) with
   MOSS-only deployment settings; `ComfyMossSnapshotWorker` replaces it as the
   proxy target when MOSS_SNAPSHOT_MODE=gpu_experimental (experimental).
+- `ComfyIdeogram46` — the Ideogram 4.6 dev image (runpod/Dockerfile.ideogram46).
+  This is the only backend for 4.6 — there is no RunPod endpoint for it.
 
 The proxy routes on the request body: `{"model": "moss"}` → ComfyMossWorker,
-anything else → Comfy. User-uploaded LoRAs live in the "ideogram-loras" Modal
+`{"model": "ideogram46"}` → ComfyIdeogram46, anything else → Comfy. User-uploaded
+LoRAs live in the "ideogram-loras" Modal
 Volume, mounted at /comfyui/models/loras/user on both classes and reloaded
 before each job (`modal volume put ideogram-loras <local> /moss/name.safetensors`).
 
@@ -54,8 +57,16 @@ Put the printed URL + that token into ~/.config/llm-credentials.json under "moda
       "auth_token": "<same-secret>"
     }
 
-GPU default is RTX-PRO-6000 (96GB) for both workers; set IDEOGRAM_GPU=A10G at
-deploy time for cheaper hardware.
+GPU default is RTX-PRO-6000 (96GB) for all three workers; set IDEOGRAM_GPU=A10G
+at deploy time for cheaper hardware.
+
+The Ideogram 4.6 weights are gated on Hugging Face. A FULL image build (no
+IDEOGRAM46_CACHED_IMAGE_ID) needs a token whose account accepted the gate on
+ideogram-ai/Ideogram-4.6-dev-Comfy, passed as a deploy-time environment
+variable (it becomes a build argument, so use a throwaway token and revoke it
+once the image exists; runtime needs no token):
+
+    IDEOGRAM46_HF_TOKEN=hf_... modal deploy runpod/modal_app.py
 """
 
 import inspect
@@ -149,6 +160,7 @@ _MOSS_ENV["MOSS_COMFYUI_BUILD"] = _COMFYUI_BUILD
 # (Image.from_id raises), which is the intended clear failure.
 IDEOGRAM_CACHED_IMAGE_ID = (os.environ.get("IDEOGRAM_CACHED_IMAGE_ID") or "").strip()
 MOSS_CACHED_IMAGE_ID = (os.environ.get("MOSS_CACHED_IMAGE_ID") or "").strip()
+IDEOGRAM46_CACHED_IMAGE_ID = (os.environ.get("IDEOGRAM46_CACHED_IMAGE_ID") or "").strip()
 if MOSS_CACHED_IMAGE_ID and _COMFYUI_BUILD != "baseline":
     raise moss_config.ProfileError(
         "MOSS_COMFYUI_BUILD requires a full image rebuild; unset MOSS_CACHED_IMAGE_ID "
@@ -179,6 +191,10 @@ MOSS_OVERLAY_FILES = (
     ("runpod/moss-runtime.lock.json", "/moss-runtime.lock.json"),
     ("runpod/benchmarks/moss/fixtures.json", "/benchmarks/moss/fixtures.json"),
     ("runpod/custom_nodes/moss_runtime/__init__.py", "/comfyui/custom_nodes/moss_runtime/__init__.py"),
+)
+IDEOGRAM46_OVERLAY_FILES = (
+    ("runpod/handler.py", "/handler.py"),
+    ("runpod/workflow_template_ideogram46.json", "/workflow_template_ideogram46.json"),
 )
 
 
@@ -219,6 +235,35 @@ PROXY_IMAGE = (
 )
 
 SECRET = modal.Secret.from_name("ideogram-builder")
+
+# Ideogram 4.6 dev worker. The weights are gated: the full Dockerfile build
+# takes a Hugging Face token as a build argument (IDEOGRAM46_HF_TOKEN at deploy
+# time — throwaway, revoke after the build; see the Dockerfile for why it is
+# not a secret mount). A cached image needs no token. IDEOGRAM46_CACHED_IMAGE_ID
+# reuses a built image (source-only changes then skip the ~19 GB download).
+IDEOGRAM46_HF_TOKEN = (os.environ.get("IDEOGRAM46_HF_TOKEN") or "").strip()
+IDEOGRAM46_BUILD_ARGS = {"HF_TOKEN": IDEOGRAM46_HF_TOKEN}
+IDEOGRAM46_IMAGE = _worker_image(
+    IDEOGRAM46_CACHED_IMAGE_ID, "runpod/Dockerfile.ideogram46", IDEOGRAM46_OVERLAY_FILES,
+    build_args=IDEOGRAM46_BUILD_ARGS,
+)
+# This module is imported at load time in EVERY container it runs in (line
+# `import moss_config` above), next to /root/modal_app.py. The MOSS image bakes
+# it and the proxy image mounts it; an image that does neither crash-loops at
+# startup with "No module named 'moss_config'" (seen on the first 4.6 deploy —
+# and the Ideogram-4 image ships without it too, so it gets the same mount).
+# Same story for the runtime lock this module reads at load time. The set
+# mirrors what the proxy image mounts, so a container can always import this
+# module; ideogram46_image_probe checks it inside the real image.
+WORKER_MODULE_FILES = (
+    ("runpod/moss_config.py", "/root/moss_config.py"),
+    ("runpod/moss_assets.py", "/root/moss_assets.py"),
+    ("runpod/moss-models.json", "/root/moss-models.json"),
+    ("runpod/moss-runtime.lock.json", "/root/moss-runtime.lock.json"),
+)
+for _image_name in ("COMFY_IMAGE", "IDEOGRAM46_IMAGE"):
+    for _source, _remote in WORKER_MODULE_FILES:
+        globals()[_image_name] = globals()[_image_name].add_local_file(REPO_ROOT / _source, _remote, copy=True)
 
 app = modal.App(_MOSS_ENV["MOSS_APP_NAME"])
 
@@ -501,6 +546,40 @@ class Comfy(_ComfyWorker):
         return super().generate(payload)
 
 
+IDEOGRAM46_GPU = os.environ.get("IDEOGRAM46_GPU", GPU)
+
+
+@app.cls(
+    image=IDEOGRAM46_IMAGE,
+    gpu=IDEOGRAM46_GPU,
+    scaledown_window=300,  # keep container warm 5 min after last request
+    min_containers=0,      # scale to zero when idle
+    timeout=900,           # 15 min per generation (ComfyUI + model load)
+    startup_timeout=1200,  # first boot lists the ~19 GB of weights
+    secrets=[SECRET],
+    volumes={"/comfyui/models/loras/user": LORA_VOL},
+)
+class ComfyIdeogram46(_ComfyWorker):
+    """Ideogram 4.6 dev worker: one ComfyUI process per container, reused
+    across requests. No magic-prompt LoRA — captions arrive already
+    structured from the app's Ideogram JSON builder."""
+
+    @modal.enter()
+    def startup(self):
+        super().startup()
+
+    @modal.exit()
+    def shutdown(self):
+        super().shutdown()
+
+    # Must be declared here: the proxy spawns `.generate`, and only a method
+    # decorated on the routed class gets `.spawn` (an inherited plain method
+    # does not — the proxy then fails with "'function' has no attribute 'spawn'").
+    @modal.method()
+    def generate(self, payload: dict) -> dict:
+        return super().generate(payload)
+
+
 _moss_cls_kwargs = dict(
     image=MOSS_IMAGE,
     gpu=MOSS_GPU,
@@ -595,12 +674,22 @@ def web_app():
             return ComfyMossSnapshotWorker
         return ComfyMossWorker
 
+    def _target_for(payload: dict):
+        model = payload.get("model")
+        if model == "moss":
+            return _moss_target()
+        if model == "ideogram46":
+            return ComfyIdeogram46
+        return Comfy
+
     @api.post("/generate")
     async def generate(req: Request):
         _check_auth(req)
         payload = await req.json()
-        target = _moss_target() if payload.get("model") == "moss" else Comfy
-        call = target().generate.spawn(payload)
+        # NOTE: this function's own definition must change whenever a worker
+        # class does — Modal only re-uploads functions whose definition changed,
+        # and a stale proxy keeps serving the old copy of this module.
+        call = _target_for(payload)().generate.spawn(payload)
         return {"call_id": call.object_id}
 
     @api.get("/status/{call_id}")
@@ -769,17 +858,43 @@ def ideogram_image_probe() -> dict:
     return {"ok": True, "checked": len(required)}
 
 
+@app.function(image=IDEOGRAM46_IMAGE, timeout=300)
+def ideogram46_image_probe() -> dict:
+    required = [
+        "/handler.py", "/workflow_template_ideogram46.json",
+        "/comfyui/models/diffusion_models/ideogram_4.6_int8_convrot.safetensors",
+        "/comfyui/models/text_encoders/qwen3vl_8b_int8_convrot.safetensors",
+        "/comfyui/models/vae/flux2-vae.safetensors",
+        "/comfyui/models/loras/control/ideogram_4_turbotime_v1.safetensors",
+    ]
+    missing = [p for p in required if not Path(p).exists()]
+    if missing:
+        raise RuntimeError(f"Ideogram 4.6 image is missing expected files: {missing}")
+    # Everything modal_app.py needs at import time, checked by actually
+    # importing it the way a GPU container does (each earlier miss here was a
+    # crash-looping worker).
+    sys.path.insert(0, "/root")
+    import moss_config
+    lock = json.loads(Path("/root/moss-runtime.lock.json").read_text())
+    required_runtime = {"moss_config": moss_config.__name__, "lock_id": lock["lock_id"]}
+    # No token may survive the build.
+    leaked = [k for k in ("HF_TOKEN", "HUGGING_FACE_HUB_TOKEN", "HUGGINGFACE_TOKEN") if os.environ.get(k)]
+    return {"ok": True, "checked": len(required), "token_in_env": leaked, **required_runtime}
+
+
 @app.local_entrypoint()
-def verify_cached_images(skip_ideogram: bool = False):
+def verify_cached_images(skip_ideogram: bool = False, skip_ideogram46: bool = False):
     """Cheap existence/contents check for the cached worker images.
 
-        MOSS_CACHED_IMAGE_ID=im-… IDEOGRAM_CACHED_IMAGE_ID=im-… \
+        MOSS_CACHED_IMAGE_ID=im-… IDEOGRAM_CACHED_IMAGE_ID=im-… IDEOGRAM46_CACHED_IMAGE_ID=im-… \
             modal run runpod/modal_app.py::verify_cached_images
     """
     moss = moss_image_probe.remote()
     print(f"MOSS image OK: {moss}")
     if not skip_ideogram:
         print(f"Ideogram image OK: {ideogram_image_probe.remote()}")
+    if not skip_ideogram46:
+        print(f"Ideogram 4.6 image OK: {ideogram46_image_probe.remote()}")
 
 
 @app.local_entrypoint()

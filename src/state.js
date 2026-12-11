@@ -5,6 +5,7 @@ export const MODE_ARTSTYLE = 1;
 
 export const MODEL_IDEOGRAM = 'ideogram';
 export const MODEL_MOSS = 'moss';
+export const MODEL_IDEOGRAM46 = 'ideogram46';
 export const MOSS_DEFAULT_NEGATIVE = 'nsfw, worst quality, bad anatomy, watermark, jpeg artifact';
 
 // A canvas narrower than this can't hold a bounding box. Writers of
@@ -35,6 +36,8 @@ export const state = {
   // moss caption/meta/canvas/negative live in DOM inputs (same pattern as Ideogram fields);
   // cfg is the optional per-request CFG override (null = preset default)
   moss: { promptMode: 'layout', preset: 'Fast', enhanceCaption: false, cfg: null },
+  // Ideogram 4.6 shares the Ideogram editor; only its sampler preset differs
+  ideogram46: { preset: 'TurboTime' },
   preset: 'Default',
   workflow: 'turbo',
   turboStrength: 0.8,
@@ -45,6 +48,13 @@ export const state = {
   referenceImageUrl: null,
   imageRevision: 0,
 };
+
+// Display name for a model id (gallery chips, queue rows, collections).
+export function modelLabel(model) {
+  if (model === MODEL_MOSS) return 'MOSS';
+  if (model === MODEL_IDEOGRAM46) return 'Ideogram 4.6';
+  return 'Ideogram';
+}
 
 export function getBox(id) {
   return state.boxes.find(b => b.id === id);

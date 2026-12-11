@@ -103,8 +103,8 @@ def _sanitize_lora_name(raw_name: str) -> str:
 
 def _validate_lora_upload(model: str, raw_name: str) -> tuple[str, str]:
     """Returns (error, sanitized_name); error is '' when the request is valid."""
-    if model not in ("ideogram", "moss"):
-        return f"model must be 'ideogram' or 'moss', got '{model}'", ""
+    if model not in ("ideogram", "ideogram46", "moss"):
+        return f"model must be 'ideogram', 'ideogram46' or 'moss', got '{model}'", ""
     if not raw_name.lower().endswith(".safetensors"):
         return "only .safetensors files are accepted", ""
     return "", _sanitize_lora_name(raw_name)

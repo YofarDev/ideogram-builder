@@ -19,7 +19,7 @@ Visual prompt builder for [Ideogram4](https://ideogram.ai/) and [MOSS-Image](htt
 - **Collection editing** — arrow keys switch collections; prompt edits keep their draft and cursor while you work, Cmd/Ctrl+Enter saves, and Escape cancels edits or renames
 - **PNG import** — drag-drop existing images, extract metadata and bounding boxes
 - **Vision / Image-to-JSON** — upload a reference image and auto-generate a prompt via vision LLM
-- **Two models** — Ideogram 4 and MOSS-Image workspaces share the canvas/boxes/palette; MOSS adds layout (centralized yxyx) and caption prompt formats, per-box tags and character boxes
+- **Three models** — Ideogram 4, Ideogram 4.6 dev and MOSS-Image workspaces share the canvas/boxes/palette; 4.6 reuses the Ideogram JSON editor with its own presets (TurboTime 4/8-step, Standard 12-step); MOSS adds layout (centralized yxyx) and caption prompt formats, per-box tags and character boxes
 - **RunPod / Modal generation** — send prompts to a RunPod serverless endpoint or a Modal app; MOSS jobs route to their own endpoint/worker automatically
 - **Rapid at larger sizes** — Modal's Rapid preset automatically uses 4 steps up to 1 MP, 6 up to 2 MP, and 8 up to 4 MP. The canvas's actual pixel area determines the bucket; a 2048×2048 square uses 8 steps.
 - **AI prompt enhancer** — refine prompts via DeepSeek, Google, OpenRouter, or Mimo
@@ -56,7 +56,7 @@ Vanilla JS, no build tools. ES modules via `<script type="module">`.
 
 ## Backends
 
-RunPod and Modal each host an Ideogram-4 and a MOSS-Image worker (separate Docker images, one shared handler). See [`runpod/README.md`](runpod/README.md) for endpoint setup, credentials keys and the local LoRA upload flow (file → Modal volume and/or private HF repo, downloaded on workers with `HF_TOKEN`).
+RunPod and Modal each host an Ideogram-4 and a MOSS-Image worker (separate Docker images, one shared handler). Ideogram 4.6 dev is Modal-only (`runpod/Dockerfile.ideogram46`): its weights are gated: a full image build needs `IDEOGRAM46_HF_TOKEN` (a throwaway HF token whose account accepted the gate on `ideogram-ai/Ideogram-4.6-dev-Comfy`) at deploy time — `IDEOGRAM46_HF_TOKEN=hf_… modal deploy runpod/modal_app.py` — then revoke the token. See [`runpod/README.md`](runpod/README.md) for endpoint setup, credentials keys and the local LoRA upload flow (file → Modal volume and/or private HF repo, downloaded on workers with `HF_TOKEN`).
 
 ## License
 

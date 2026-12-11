@@ -195,9 +195,10 @@ describe('gallery browsing', () => {
 
   it('does not remove an image when deletion fails', async () => {
     await openGallery()
-    vi.stubGlobal('confirm', vi.fn().mockReturnValue(true))
     fetch.mockResolvedValueOnce({ ok: false })
     document.querySelector('.delete').click()
+    await vi.waitFor(() => expect(document.querySelector('.confirm-overlay')).not.toBeNull())
+    document.querySelector('.confirm-actions .btn-danger').click()
     await vi.waitFor(() => expect(document.querySelector('.toast-error')).not.toBeNull())
     expect(document.querySelectorAll('.gallery-card')).toHaveLength(2)
     expect(document.querySelector('.delete').disabled).toBe(false)
@@ -205,12 +206,16 @@ describe('gallery browsing', () => {
 
   it('requires deletion confirmation, then updates the filtered gallery after success', async () => {
     await openGallery()
-    vi.stubGlobal('confirm', vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true))
     document.querySelector('.delete').click()
-    expect(fetch).toHaveBeenCalledTimes(1)
+    await vi.waitFor(() => expect(document.querySelector('.confirm-overlay')).not.toBeNull())
+    // Cancelling the dialog never touches the server.
+    document.querySelector('.confirm-actions .btn-secondary').click()
+    expect(fetch).toHaveBeenCalledTimes(1)   // only the initial /api/list-output
     await vi.waitFor(() => expect(document.querySelector('.delete').disabled).toBe(false))
     fetch.mockResolvedValueOnce(response({ ok: true }))
     document.querySelector('.delete').click()
+    await vi.waitFor(() => expect(document.querySelector('.confirm-overlay')).not.toBeNull())
+    document.querySelector('.confirm-actions .btn-danger').click()
     await vi.waitFor(() => expect(document.querySelectorAll('.gallery-card')).toHaveLength(1))
     expect(document.querySelector('.gallery-card-prompt').textContent).toBe('A fox in snow')
   })

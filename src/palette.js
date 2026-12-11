@@ -60,16 +60,21 @@ function renderColors(type) {
     : (state.boxes.find(b => b.id === state.selectedBoxId)?.colors || []);
 
   list.forEach((hex) => {
+    // The swatch is a plain colour chip — removal lives on a separate
+    // .swatch-remove button so a tap on the colour never destroys it.
     const swatch = document.createElement('div');
     swatch.className = 'swatch';
     swatch.style.backgroundColor = hex;
-    swatch.setAttribute('aria-label', `Remove color ${hex}`);
-    swatch.setAttribute('role', 'button');
-    swatch.setAttribute('tabindex', '0');
-    swatch.innerHTML = '×';
-    swatch.onclick = () => removeColor(type, hex);
-    swatch.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); removeColor(type, hex); } };
+    swatch.setAttribute('role', 'img');
+    swatch.setAttribute('aria-label', `Color ${hex}`);
     container.appendChild(swatch);
+    const remove = document.createElement('button');
+    remove.className = 'swatch-remove';
+    remove.textContent = '×';
+    remove.setAttribute('aria-label', `Remove color ${hex}`);
+    remove.title = `Remove color ${hex}`;
+    remove.onclick = () => removeColor(type, hex);
+    container.appendChild(remove);
   });
 
   const addBtn = document.createElement('button');

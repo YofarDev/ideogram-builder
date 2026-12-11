@@ -2,6 +2,7 @@
 
 import { state, nextBoxId, randomLayerColor } from './state.js';
 import { emit } from './events.js';
+import { appConfirm } from './confirm.js';
 
 function createBoxDOM(box, { selected = false } = {}) {
   const dom = document.createElement('div');
@@ -27,6 +28,7 @@ function createBoxDOM(box, { selected = false } = {}) {
   const label = document.createElement('span');
   label.className = 'box-label';
   label.textContent = box.text || box.desc || '';
+  label.title = box.text || box.desc || '';
   dom.appendChild(label);
 
   return dom;
@@ -138,11 +140,16 @@ export function reorderBoxes() {
   });
 }
 
-export function deleteSelectedBox() {
-  if (!state.selectedBoxId) return;
+export async function deleteSelectedBox() {
+  if (!state.selectedBoxId) return false;
   const box = state.boxes.find(b => b.id === state.selectedBoxId);
   const desc = box?.desc || box?.text || 'this box';
-  if (!confirm(`Delete "${desc}"? This cannot be undone.`)) return;
+  const ok = await appConfirm(`Delete "${desc}"? This cannot be undone.`, {
+    title: 'Delete box',
+    confirmLabel: 'Delete',
+    danger: true,
+  });
+  if (!ok) return false;
 
   const canvas = document.getElementById('canvas-wrapper');
   const dom = document.getElementById(state.selectedBoxId);
@@ -154,6 +161,7 @@ export function deleteSelectedBox() {
     canvas.classList.remove('has-boxes');
   }
   emit('state:changed');
+  return true;
 }
 
 export function setPreviewMode(enabled) {

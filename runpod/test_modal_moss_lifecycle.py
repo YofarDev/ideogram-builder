@@ -116,7 +116,7 @@ def test_docker_context_includes_every_copied_runtime_file():
     import shlex
     root = Path(__file__).resolve().parent.parent
     ignored = modal.FilePatternMatcher.from_file(root/'.dockerignore')
-    for filename in ('Dockerfile','Dockerfile.moss'):
+    for filename in ('Dockerfile','Dockerfile.moss','Dockerfile.ideogram46'):
         for line in (root/'runpod'/filename).read_text().splitlines():
             if not line.startswith('COPY '):
                 continue
@@ -141,10 +141,11 @@ def test_source_overlays_cover_every_dockerfile_copy_target():
     import shlex
     root = Path(__file__).resolve().parent.parent
     m = load_app()
-    overlays = {name: dict(getattr(m, name)) for name in ('IDEOGRAM_OVERLAY_FILES', 'MOSS_OVERLAY_FILES')}
+    overlays = {name: dict(getattr(m, name)) for name in ('IDEOGRAM_OVERLAY_FILES', 'MOSS_OVERLAY_FILES', 'IDEOGRAM46_OVERLAY_FILES')}
     ideogram_sources = set(overlays['IDEOGRAM_OVERLAY_FILES'])
     moss_sources = set(overlays['MOSS_OVERLAY_FILES'])
-    for filename, covered in (('Dockerfile', ideogram_sources), ('Dockerfile.moss', moss_sources)):
+    for filename, covered in (('Dockerfile', ideogram_sources), ('Dockerfile.moss', moss_sources),
+                              ('Dockerfile.ideogram46', set(overlays['IDEOGRAM46_OVERLAY_FILES']))):
         for line in (root/'runpod'/filename).read_text().splitlines():
             if not line.startswith('COPY '):
                 continue
@@ -183,14 +184,46 @@ def test_cached_image_ids_drive_from_id_with_full_overlay(monkeypatch):
     monkeypatch.setenv('IDEOGRAM_CACHED_IMAGE_ID', 'im-ideogram-cached')
     m = load_app()
     assert recorded['from_id'] == ['im-ideogram-cached', 'im-moss-cached']
-    assert recorded['dockerfile'] == []
+    # The 4.6 image has no cached ID here, so it alone still takes the full build.
+    assert recorded['dockerfile'] == ['runpod/Dockerfile.ideogram46']
     # With no IDs the default is the reproducible full build; never hard-coded.
     monkeypatch.delenv('MOSS_CACHED_IMAGE_ID')
     monkeypatch.delenv('IDEOGRAM_CACHED_IMAGE_ID')
     recorded['from_id'].clear()
     load_app()
     assert recorded['from_id'] == []
-    assert set(recorded['dockerfile']) == {'runpod/Dockerfile', 'runpod/Dockerfile.moss'}
+    assert set(recorded['dockerfile']) == {'runpod/Dockerfile', 'runpod/Dockerfile.moss', 'runpod/Dockerfile.ideogram46'}
+
+
+def test_ideogram46_build_gets_the_gated_weights_token(monkeypatch):
+    """The 4.6 weights are HF-gated: the full Dockerfile build gets the token
+    as a build argument (the builder drops secret mounts), only that image
+    gets it, and a cached image ID skips the build — and the token — entirely."""
+    calls = []
+    original = modal.Image.from_dockerfile
+
+    def fake_from_dockerfile(dockerfile, **kwargs):
+        calls.append((dockerfile, kwargs.get('build_args') or {}))
+        return original(dockerfile, **kwargs)
+
+    monkeypatch.setattr(modal.Image, 'from_dockerfile', staticmethod(fake_from_dockerfile))
+    for key in ('IDEOGRAM46_CACHED_IMAGE_ID', 'IDEOGRAM46_HF_TOKEN'):
+        monkeypatch.delenv(key, raising=False)
+
+    m = load_app()
+    mine = [args for path, args in calls if path == 'runpod/Dockerfile.ideogram46']
+    assert mine == [{'HF_TOKEN': ''}]            # missing token: an empty build arg, never another image's
+    assert all('HF_TOKEN' not in args for path, args in calls if path != 'runpod/Dockerfile.ideogram46')
+
+    calls.clear()
+    monkeypatch.setenv('IDEOGRAM46_HF_TOKEN', ' hf_throwaway ')
+    m = load_app()
+    assert m.IDEOGRAM46_BUILD_ARGS == {'HF_TOKEN': 'hf_throwaway'}   # trimmed
+
+    calls.clear()
+    monkeypatch.setenv('IDEOGRAM46_CACHED_IMAGE_ID', 'im-ideogram46-cached')
+    load_app()
+    assert not any(path == 'runpod/Dockerfile.ideogram46' for path, _ in calls)
 
 
 # --- 2026-10-29: ComfyUI v0.43.1 build candidate (lock policy: opt-in, never in place) ---
@@ -233,3 +266,36 @@ def test_runtime_lock_resolves_v0431_candidate():
     cand = lock['baseline_runtime']['comfyui_v043_candidate']
     assert cand['tag'] == 'v0.43.1'
     assert cand['revision'] == '086099f5d8886163ef77dc354f8382cb7431582a'
+
+
+def test_every_proxied_worker_has_a_spawnable_generate():
+    """The web proxy routes `POST /generate` by calling `<Class>().generate.spawn`.
+    Modal only gives `.spawn` to a method decorated on the routed class itself —
+    an inherited plain method deploys fine and then 500s on every request."""
+    m = load_app()
+    for cls in (m.Comfy, m.ComfyMossWorker, m.ComfyIdeogram46):
+        method = cls().generate
+        assert hasattr(method, 'spawn'), f'{cls.__name__}.generate cannot be spawned'
+        if m.ComfyMossSnapshotWorker is not None:
+            assert hasattr(m.ComfyMossSnapshotWorker().generate, 'spawn')
+
+
+def test_every_worker_image_ships_moss_config_next_to_modal_app(monkeypatch):
+    """`import moss_config` runs at module load in each GPU container
+    (/root/modal_app.py). An image that neither bakes nor mounts it crash-loops
+    at startup — the first 4.6 deploy did exactly that."""
+    root = Path(__file__).resolve().parent.parent
+    assert 'moss_config.py' in (root/'runpod'/'Dockerfile.moss').read_text()   # MOSS bakes it
+    targets = []
+    original = modal.Image.add_local_file
+
+    def fake_add_local_file(self, local_path, remote_path, **kwargs):
+        targets.append(str(remote_path))
+        return original(self, local_path, remote_path, **kwargs)
+
+    monkeypatch.setattr(modal.Image, 'add_local_file', fake_add_local_file)
+    m = load_app()
+    # The proxy image plus both non-MOSS workers: /root is where modal_app.py is imported.
+    assert targets.count('/root/moss_config.py') == 3, targets          # proxy + both non-MOSS workers
+    assert targets.count('/root/moss-runtime.lock.json') == 3, targets   # read at module load
+    assert len(m.WORKER_MODULE_FILES) == 4

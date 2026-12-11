@@ -4,9 +4,10 @@ import { detectPromptFormat } from './prompt-convert.js';
 export function normalizeItem(item, id) {
   if (!item || typeof item.importJson !== 'string' || !item.importJson.trim()) return null;
   const format = detectPromptFormat(item.importJson);
-  const model = format === 'ideogram' ? 'ideogram'
+  // Ideogram 4 and 4.6 share one JSON format, so a 4.6 item keeps its declared model.
+  const model = format === 'ideogram' ? (item.model === 'ideogram46' ? 'ideogram46' : 'ideogram')
     : ['moss', 'moss-draft'].includes(format) ? 'moss'
-    : ['ideogram', 'moss'].includes(item.model) ? item.model : 'moss';
+    : ['ideogram', 'ideogram46', 'moss'].includes(item.model) ? item.model : 'moss';
   const result = { id, importJson: item.importJson, model, imageUrl: null };
   if (typeof item.imageUrl === 'string' && item.imageUrl.startsWith('/output/')) {
     try {
@@ -70,7 +71,7 @@ export function inferModel(importJson, model) {
 /** Model for a stored item — legacy items (no model) infer from their JSON. */
 export function detectModel(item) {
   const format = detectPromptFormat(item.importJson);
-  if (format === 'ideogram') return 'ideogram';
+  if (format === 'ideogram') return item.model === 'ideogram46' ? 'ideogram46' : 'ideogram';
   if (format === 'moss' || format === 'moss-draft') return 'moss';
   return item.model || inferModel(item.importJson);
 }

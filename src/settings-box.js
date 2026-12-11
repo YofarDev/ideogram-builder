@@ -109,7 +109,10 @@ function updateBoxData() {
   document.getElementById('text-input-group').style.display = box.mode === 'text' ? 'block' : 'none';
 
   const label = document.getElementById(state.selectedBoxId)?.querySelector('.box-label');
-  if (label) label.textContent = box.text || box.desc || '';
+  if (label) {
+    label.textContent = box.text || box.desc || '';
+    label.title = box.text || box.desc || '';
+  }
 }
 
 function populateGeometry(box, preserveFocus = false) {

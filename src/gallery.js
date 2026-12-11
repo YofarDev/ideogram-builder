@@ -4,6 +4,7 @@ import { restoreMeta } from './gallery-meta.js';
 import { buildGalleryCard, describeItem } from './gallery-cards.js';
 import { initTabs, switchTab } from './tabs.js';
 import { showToast } from './toast.js';
+import { appConfirm } from './confirm.js';
 
 const PAGE_SIZE = 48;
 let items = [];
@@ -115,7 +116,12 @@ function renderGallery() {
 }
 
 async function deleteItem(id) {
-  if (!confirm('Delete this image and its saved prompt? This cannot be undone.')) return;
+  const ok = await appConfirm('Delete this image and its saved prompt? This cannot be undone.', {
+    title: 'Delete image',
+    confirmLabel: 'Delete',
+    danger: true,
+  });
+  if (!ok) return;
   try {
     const response = await fetch('/api/delete-output', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: id }),

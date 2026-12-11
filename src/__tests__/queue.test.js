@@ -59,7 +59,11 @@ describe('queue', () => {
     expect(document.getElementById('queue-panel').children.length).toBe(1)
     expect(document.getElementById('btn-queue').getAttribute('aria-label')).toBe('Queue, 1 pending')
     expect(document.getElementById('queue-badge').hidden).toBe(false)
-    expect(document.getElementById('btn-generate-image').textContent).toBe('Generate')
+    // Transient queued acknowledgment (F4), then the label restores itself.
+    expect(document.getElementById('btn-generate-image').textContent).toBe('Queued…')
+    await vi.waitFor(() => {
+      expect(document.getElementById('btn-generate-image').textContent).toBe('Generate')
+    })
     await vi.waitFor(() => {
       expect(document.getElementById('btn-queue').getAttribute('aria-label')).toBe('Queue')
     })
@@ -90,8 +94,9 @@ describe('queue', () => {
 
   it('drains multiple jobs in FIFO order', async () => {
     const mod = await loadQueue({ runJob: okRunJob() })
+    const freshState = (await import('../state.js')).state
     mod.enqueue()
-    state.seed = 42
+    freshState.seed = 42   // distinct settings → distinct debounce key
     mod.enqueue()
     expect(document.getElementById('queue-panel').children.length).toBe(2)
     await vi.waitFor(() => {
@@ -105,8 +110,9 @@ describe('queue', () => {
     let resolveFirst
     const runJob = vi.fn(() => new Promise(r => { resolveFirst = r }))
     const mod = await loadQueue({ runJob })
+    const freshState = (await import('../state.js')).state
     mod.enqueue()   // starts running (stalled)
-    state.seed = 7
+    freshState.seed = 7
     mod.enqueue()   // queued behind it
     expect(document.getElementById('queue-panel').children.length).toBe(2)
     mod.removeJob(2) // remove the queued one
@@ -124,8 +130,9 @@ describe('queue', () => {
       }))
       .mockResolvedValueOnce({ dataUrl: 'data:image/png;base64,CC', imageUrl: 'blob:y' })
     const mod = await loadQueue({ runJob })
+    const freshState = (await import('../state.js')).state
     mod.enqueue()
-    state.seed = 99
+    freshState.seed = 99
     mod.enqueue()
     await vi.waitFor(() => {
       expect(document.getElementById('btn-queue').getAttribute('aria-label')).toBe('Queue')
@@ -142,8 +149,9 @@ describe('queue', () => {
       }))
       .mockResolvedValueOnce({ dataUrl: 'data:image/png;base64,DD', imageUrl: 'blob:z' })
     const mod = await loadQueue({ runJob })
+    const freshState = (await import('../state.js')).state
     mod.enqueue()
-    state.seed = 5
+    freshState.seed = 5
     mod.enqueue()
     expect(runJob).toHaveBeenCalledTimes(1)
     mod.removeJob(1)
@@ -202,7 +210,9 @@ describe('queue', () => {
       expect(card.classList.contains('queue-failed')).toBe(true)
       expect(card.getAttribute('title')).toContain('GPU OOM')
     })
-    expect(document.getElementById('btn-generate-image').textContent).toBe('Generate')
+    await vi.waitFor(() => {
+      expect(document.getElementById('btn-generate-image').textContent).toBe('Generate')
+    })
   })
 })
 
@@ -535,5 +545,165 @@ describe('preset availability guard', () => {
       expect(document.getElementById('btn-generate-image').textContent).toBe('Generate')
     })
     expect(runJob).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('empty-prompt guard (F3)', () => {
+  // loadQueue() resets modules — grab the state instance the queue module sees.
+  async function loadQueueWithState(mocks) {
+    const mod = await loadQueue(mocks)
+    const freshState = (await import('../state.js')).state
+    return { mod, freshState }
+  }
+  // The exact skeleton generateIdeogram() publishes on a fresh session.
+  const SKELETON = JSON.stringify({
+    high_level_description: '',
+    style_description: { aesthetics: '', lighting: '' },
+    compositional_deconstruction: { background: '', elements: [] },
+  })
+  const MOSS_SKELETON = JSON.stringify({
+    summary: { caption: '' },
+    items: [],
+    bbox_coord_space: 'abs_centralized',
+    bbox_format: 'yxyx',
+  })
+
+  it('blocks the published skeleton with the instructional toast and no job', async () => {
+    const showToast = vi.fn()
+    const runJob = vi.fn()
+    const mod = await loadQueue({ showToast, runJob })
+    document.getElementById('json-output').value = SKELETON
+    mod.enqueue()
+    expect(showToast).toHaveBeenCalledWith(
+      'Nothing to generate yet — describe the image or draw a box first.', 'error')
+    expect(runJob).not.toHaveBeenCalled()
+    expect(document.getElementById('queue-panel').children.length).toBe(0)
+  })
+
+  it('blocks whitespace padding around an element-less prompt', async () => {
+    const showToast = vi.fn()
+    const runJob = vi.fn()
+    const mod = await loadQueue({ showToast, runJob })
+    document.getElementById('json-output').value = `\n  ${SKELETON}  `
+    mod.enqueue()
+    expect(runJob).not.toHaveBeenCalled()
+    expect(document.getElementById('queue-panel').children.length).toBe(0)
+  })
+
+  it('lets a prompt with elements through', async () => {
+    const runJob = okRunJob()
+    const mod = await loadQueue({ runJob })
+    document.getElementById('json-output').value = JSON.stringify({
+      high_level_description: '',
+      compositional_deconstruction: { background: '', elements: [{ type: 'obj', desc: 'a cat' }] },
+    })
+    mod.enqueue()
+    await vi.waitFor(() => expect(runJob).toHaveBeenCalledTimes(1))
+  })
+
+  it('lets a plain MOSS caption through (caption mode publishes raw text)', async () => {
+    const runJob = okRunJob()
+    const { mod, freshState } = await loadQueueWithState({ runJob })
+    freshState.model = 'moss'
+    freshState.moss = { promptMode: 'caption', preset: 'Fast' }
+    document.getElementById('json-output').value = 'A fox in snow'
+    mod.enqueue()
+    await vi.waitFor(() => expect(runJob).toHaveBeenCalledTimes(1))
+    expect(runJob.mock.calls[0][0].promptFormat).toBe('caption')
+  })
+
+  it('blocks an empty MOSS layout but passes one with a caption or items', async () => {
+    const showToast = vi.fn()
+    const runJob = vi.fn()
+    const { mod, freshState } = await loadQueueWithState({ showToast, runJob })
+    freshState.model = 'moss'
+    freshState.moss = { promptMode: 'layout', preset: 'Fast' }
+    document.getElementById('json-output').value = MOSS_SKELETON
+    mod.enqueue()
+    expect(showToast).toHaveBeenCalledWith(expect.stringContaining('Nothing to generate yet'), 'error')
+    expect(runJob).not.toHaveBeenCalled()
+
+    const runJob2 = okRunJob()
+    const { mod: mod2, freshState: fs2 } = await loadQueueWithState({ runJob: runJob2 })
+    fs2.model = 'moss'
+    fs2.moss = { promptMode: 'layout', preset: 'Fast' }
+    document.getElementById('json-output').value = JSON.stringify({
+      summary: { caption: '' }, items: [{ label: 'object', caption: 'd', bbox: [0, 0, 10, 10] }],
+    })
+    mod2.enqueue()
+    await vi.waitFor(() => expect(runJob2).toHaveBeenCalledTimes(1))
+  })
+})
+
+describe('double-click debounce (F16)', () => {
+  it('submits one job for an identical rapid re-click', async () => {
+    const runJob = okRunJob()
+    const showToast = vi.fn()
+    const mod = await loadQueue({ runJob, showToast })
+    mod.enqueue()
+    mod.enqueue()   // accidental double-click inside the debounce window
+    expect(document.getElementById('queue-panel').children.length).toBe(1)
+    await vi.waitFor(() => expect(runJob).toHaveBeenCalledTimes(1))
+    expect(showToast).toHaveBeenCalledWith(expect.stringContaining('Already queued'), 'info', expect.anything())
+  })
+
+  it('enqueues again after editing the prompt or changing settings', async () => {
+    const runJob = okRunJob()
+    const mod = await loadQueue({ runJob })
+    const freshState = (await import('../state.js')).state
+    mod.enqueue()
+    document.getElementById('json-output').value = '{"high_level_description":"edited"}'
+    mod.enqueue()
+    expect(document.getElementById('queue-panel').children.length).toBe(2)
+    freshState.seed = 7   // settings change → different key, still inside the window
+    mod.enqueue()
+    expect(document.getElementById('queue-panel').children.length).toBe(3)
+  })
+
+  it('enqueues the same prompt again once the window has passed', async () => {
+    const runJob = okRunJob()
+    const mod = await loadQueue({ runJob })
+    mod.enqueue()
+    await vi.waitFor(() => expect(runJob).toHaveBeenCalledTimes(1))
+    const realNow = Date.now()
+    const spy = vi.spyOn(Date, 'now').mockReturnValue(realNow + 5000)
+    try {
+      mod.enqueue()
+      expect(document.getElementById('queue-panel').children.length).toBe(2)
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  it('does not debounce collection submissions with duplicate prompts', async () => {
+    const runJob = okRunJob()
+    const mod = await loadQueue({ runJob })
+    mod.enqueueImportJson('{"high_level_description":"same"}')
+    mod.enqueueImportJson('{"high_level_description":"same"}')
+    expect(document.getElementById('queue-panel').children.length).toBe(2)
+  })
+})
+
+describe('failure visibility (F12)', () => {
+  it('keeps the queue badge and a dismissable danger status after a failure', async () => {
+    const mod = await loadQueue({
+      showToast: vi.fn(),
+      runJob: vi.fn(async () => { throw new Error('boom') }),
+    })
+    mod.initQueue()   // binds the status-line click-to-dismiss
+    mod.enqueue()
+    await vi.waitFor(() => expect(document.querySelector('.queue-failed')).toBeTruthy())
+    const badge = document.getElementById('queue-badge')
+    expect(badge.hidden).toBe(false)
+    expect(badge.textContent).toBe('1')
+    expect(badge.classList.contains('failed')).toBe(true)
+    expect(document.getElementById('btn-queue').getAttribute('aria-label')).toBe('Queue, 1 failed')
+    const status = document.getElementById('generate-status')
+    expect(status.textContent).toBe('Error: boom')
+    expect(status.dataset.error).toBe('1')
+    expect(status.style.color).toBe('var(--danger-text)')
+    status.click()
+    expect(status.textContent).toBe('')
+    expect(status.dataset.error).toBe('')
   })
 })

@@ -38,6 +38,7 @@ WORKFLOW_TEMPLATES = {
     "turbo": "/workflow_template_turbo.json",
     "v1": "/workflow_template_lora.json",
     "moss": "/workflow_template_moss.json",
+    "ideogram46": "/workflow_template_ideogram46.json",
 }
 
 _TEMPLATES = {}
@@ -58,6 +59,21 @@ MOSS_PRESETS = {
     "Fast":    {"steps": 25, "cfg": 2.5, "sampler": "er_sde", "scheduler": "simple", "slg": (0.0, 0.5), "dmd": False},
     "Quality": {"steps": 50, "cfg": 3.0, "sampler": "euler",  "scheduler": "simple", "slg": (0.0, 1.0), "dmd": False},
 }
+
+# Ideogram 4.6 dev samples without classifier-free guidance (one transformer
+# pass per step), so every preset is euler + BasicGuider. TurboTime adds the
+# community few-step transfer LoRA (baked into the image) at strength 1.
+IDEOGRAM46_PRESETS = {
+    "TurboTime":   {"steps": 4, "turbotime": True},
+    "TurboTime8":  {"steps": 8, "turbotime": True},
+    "Standard":    {"steps": 12, "turbotime": False},
+}
+IDEOGRAM46_TURBOTIME_LORA = "control/ideogram_4_turbotime_v1.safetensors"
+# Official model limits: each side 256..8192, at most 4096x4096 pixels in total
+# (so the app's 4096-long-side tier fits), aspect ratio at most 6:1.
+IDEOGRAM46_MIN_SIDE = 256
+IDEOGRAM46_MAX_SIDE = 8192
+IDEOGRAM46_MAX_PIXELS = 4096 * 4096
 
 # --- MOSS helper modules (optional; Ideogram image ships without them) --------
 
@@ -381,6 +397,41 @@ def _build_workflow_v1(import_json, width, height, preset, seed, loras):
     return wf
 
 
+def _build_workflow_ideogram46(import_json, width, height, preset, seed, loras):
+    """Ideogram 4.6 dev text-to-image workflow. import_json is the structured
+    caption as written (no magic-prompt rewriting); LoRAs chain through
+    model-only loaders because there is no unconditional branch, so only the
+    `positive` strength applies."""
+    settings = IDEOGRAM46_PRESETS[preset]
+    seed = _resolve_seed(seed)
+    wf = _load_template("ideogram46")
+    wf["9"]["inputs"]["text"] = import_json
+    wf["11"]["inputs"]["noise_seed"] = seed
+    wf["15"]["inputs"].update(steps=settings["steps"], width=width, height=height)
+    wf["17"]["inputs"].update(width=width, height=height)
+
+    model_ref = ["1", 0]
+    if settings["turbotime"]:
+        wf["19"] = {
+            "inputs": {"model": model_ref, "lora_name": IDEOGRAM46_TURBOTIME_LORA, "strength_model": 1.0},
+            "class_type": "LoraLoaderModelOnly",
+        }
+        model_ref = ["19", 0]
+    for i, lora in enumerate(loras, start=1):
+        node_id = str(189 + i)
+        wf[node_id] = {
+            "inputs": {
+                "model": model_ref,
+                "lora_name": lora["filename"],
+                "strength_model": (lora.get("strengths") or {}).get("positive", 1.0),
+            },
+            "class_type": "LoraLoaderModelOnly",
+        }
+        model_ref = [node_id, 0]
+    wf["12"]["inputs"]["model"] = model_ref
+    return wf
+
+
 def _build_workflow_moss(prompt, negative, width, height, preset, seed, loras, cfg_override=None):
     """MOSS-Image workflow (workflow_template_moss.json). Prompt is the compiled
     layout JSON or a plain caption; negative may be an empty string. At CFG 1
@@ -428,7 +479,7 @@ def handler(job):
         import_json = json.dumps(import_json)
 
     model = job_input.get("model", "ideogram")
-    if model not in ("ideogram", "moss"):
+    if model not in ("ideogram", "ideogram46", "moss"):
         return {"error": f"Unknown model '{model}'"}
 
     width = job_input.get("width", 1024)
@@ -477,8 +528,21 @@ def handler(job):
             return {"error": f"Unknown workflow '{workflow_key}'"}
     turbo_strength = job_input.get("turbo_strength", 0.8)
 
-    if model == "moss" and (width % 16 != 0 or height % 16 != 0):
-        return {"error": "'width' and 'height' must be multiples of 16 for MOSS-Image"}
+    if model != "ideogram" and (width % 16 != 0 or height % 16 != 0):
+        return {"error": f"'width' and 'height' must be multiples of 16 for {model}"}
+    if model == "ideogram46":
+        # `workflow`, `preset`-as-quality-mode and `turbo_strength` are Ideogram-4
+        # concepts; the preset below is resolved server-side.
+        preset = job_input.get("preset", "TurboTime")
+        if preset not in IDEOGRAM46_PRESETS:
+            return {"error": f"Unknown Ideogram 4.6 preset '{preset}'"}
+        sides = (width, height)
+        if min(sides) < IDEOGRAM46_MIN_SIDE or max(sides) > IDEOGRAM46_MAX_SIDE:
+            return {"error": f"Ideogram 4.6 needs each side between {IDEOGRAM46_MIN_SIDE} and {IDEOGRAM46_MAX_SIDE} pixels"}
+        if width * height > IDEOGRAM46_MAX_PIXELS:
+            return {"error": "Ideogram 4.6 supports at most 4096x4096 pixels in total"}
+        if max(sides) > 6 * min(sides):
+            return {"error": "Ideogram 4.6 supports an aspect ratio of at most 6:1"}
 
     if not check_server(f"http://{COMFY_HOST}/", COMFY_API_AVAILABLE_MAX_RETRIES, COMFY_API_AVAILABLE_INTERVAL_MS):
         return {"error": f"ComfyUI server ({COMFY_HOST}) not reachable after multiple retries."}
@@ -563,6 +627,11 @@ def handler(job):
                 workflow = _build_workflow_moss(import_json, negative_prompt, width, height, preset, seed, resolved_loras, cfg_override)
                 print(f"worker-ideogram4 - Workflow: moss (legacy builder), preset: {preset}")
             used_seed = seed_used
+        elif model == "ideogram46":
+            workflow = _build_workflow_ideogram46(
+                import_json, width, height, preset, seed, resolved_loras)
+            used_seed = workflow["11"]["inputs"]["noise_seed"]
+            print(f"worker-ideogram46 - preset: {preset}, steps: {IDEOGRAM46_PRESETS[preset]['steps']}")
         else:
             workflow = build_workflow(workflow_key, import_json, width, height, preset, seed, resolved_loras, turbo_strength)
             used_seed = workflow["160"]["inputs"]["seed"]

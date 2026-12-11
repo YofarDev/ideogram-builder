@@ -55,8 +55,7 @@ describe('style-presets', () => {
     expect(select.options[2].textContent).toBe('Noir')
   })
 
-  it('deletes a selected preset', async () => {
-    window.confirm = vi.fn(() => true)
+  it('deletes a selected preset through the in-app confirm dialog', async () => {
     const presets = [{ id: 'p1', name: 'Vintage' }]
     localStorage.setItem('ideogram_style_presets', JSON.stringify(presets))
     const { initStylePresets } = await import('../style-presets.js')
@@ -64,8 +63,17 @@ describe('style-presets', () => {
     const select = document.getElementById('style-preset-editor')
     select.value = 'p1'
     document.getElementById('btn-delete-preset').click()
-    const stored = JSON.parse(localStorage.getItem('ideogram_style_presets') || '[]')
-    expect(stored).toHaveLength(0)
+    await vi.waitFor(() => expect(document.querySelector('.confirm-overlay')).not.toBeNull())
+    // Cancelling keeps the preset.
+    document.querySelector('.confirm-actions .btn-secondary').click()
+    expect(JSON.parse(localStorage.getItem('ideogram_style_presets'))).toHaveLength(1)
+    document.getElementById('btn-delete-preset').click()
+    await vi.waitFor(() => expect(document.querySelector('.confirm-overlay')).not.toBeNull())
+    expect(document.querySelector('.confirm-title').textContent).toBe('Delete preset')
+    document.querySelector('.confirm-actions .btn-danger').click()
+    await vi.waitFor(() => {
+      expect(JSON.parse(localStorage.getItem('ideogram_style_presets') || '[]')).toHaveLength(0)
+    })
   })
 
   it('resets select on state:loaded', async () => {

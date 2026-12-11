@@ -1,8 +1,8 @@
-// model.js — Workspace switch between Ideogram 4 and MOSS-Image.
+// model.js — Workspace switch between Ideogram 4, Ideogram 4.6 and MOSS-Image.
 // Owns #model-toggle; other modules request switches via the `model:set` event
 // (no sibling feature imports).
 
-import { state, MODEL_IDEOGRAM, MODEL_MOSS } from './state.js';
+import { state, MODEL_IDEOGRAM, MODEL_MOSS, MODEL_IDEOGRAM46 } from './state.js';
 import { on, emit } from './events.js';
 
 /**
@@ -13,7 +13,7 @@ import { on, emit } from './events.js';
  * overwrites them anyway.
  */
 export function setModel(model, { silent, seed = true } = {}) {
-  if (model !== MODEL_IDEOGRAM && model !== MODEL_MOSS) return;
+  if (![MODEL_IDEOGRAM, MODEL_IDEOGRAM46, MODEL_MOSS].includes(model)) return;
   const previous = state.model;
   state.model = model;
   document.body.dataset.model = model;
@@ -33,5 +33,6 @@ export function initModel() {
   });
 
   const saved = localStorage.getItem('ideogram_model');
-  setModel(saved === MODEL_MOSS ? MODEL_MOSS : MODEL_IDEOGRAM, { silent: true });
+  const initial = [MODEL_MOSS, MODEL_IDEOGRAM46].includes(saved) ? saved : MODEL_IDEOGRAM;
+  setModel(initial, { silent: true });
 }

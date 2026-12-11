@@ -1,4 +1,5 @@
 import { escapeHtml } from './escape-html.js';
+import { modelLabel } from './state.js';
 import { emit } from './events.js';
 
 export function describeItem(item) {
@@ -36,7 +37,7 @@ export function buildGalleryCard(item, { load, remove }) {
     <div class="gallery-card-info">
       <div class="gallery-card-prompt">${escapeHtml(description)}</div>
       <div class="gallery-card-meta">
-        <span class="gallery-card-model">${model === 'moss' ? 'MOSS' : 'Ideogram'}</span>
+        <span class="gallery-card-model">${modelLabel(model)}</span>
         <time class="gallery-card-date" datetime="${date.toISOString()}" title="${escapeHtml(date.toLocaleString())}">${escapeHtml(shortDate(date))}</time>
         <div class="gallery-card-actions">
           <button class="gallery-card-btn add-collection" type="button" title="Add prompt to collection" aria-label="Add prompt to collection">${icon('<path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/><path d="M12 7v6M9 10h6"/>')}</button>

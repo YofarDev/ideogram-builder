@@ -6,6 +6,7 @@ runpod/*
 !runpod/workflow_template_lora.json
 !runpod/workflow_template_lora_turbo.json
 !runpod/workflow_template_moss.json
+!runpod/workflow_template_ideogram46.json
 !runpod/moss_config.py
 !runpod/moss_workflow.py
 !runpod/moss_assets.py

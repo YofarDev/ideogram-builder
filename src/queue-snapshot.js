@@ -10,6 +10,7 @@ export function buildSnapshot(model = state.model) {
         importJson = jsonText;
     }
     const isMoss = model === 'moss';
+    const is46 = model === 'ideogram46';
     return {
         importJson,
         model,
@@ -19,7 +20,7 @@ export function buildSnapshot(model = state.model) {
         enhanceCaption: isMoss && state.moss.promptMode === 'caption' && !!state.moss.enhanceCaption,
         width: state.canvas.width,
         height: state.canvas.height,
-        preset: isMoss ? state.moss.preset : state.preset,
+        preset: isMoss ? state.moss.preset : is46 ? state.ideogram46.preset : state.preset,
         // MOSS-only optional CFG override (null = preset default)
         cfg: isMoss ? (state.moss.cfg ?? null) : null,
         workflow: state.workflow,

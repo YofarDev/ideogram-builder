@@ -46,7 +46,19 @@ initCollections();
 
 // Wire button handlers (no inline onclick in HTML)
 document.getElementById('btn-generate-image').addEventListener('click', () => enqueue());
-document.getElementById('btn-delete-box')?.addEventListener('click', () => deleteSelectedBox());
+// Delete-box button (Box Properties header) shares the Delete/Backspace chord's
+// path; enabled only while a box is selected.
+const deleteBoxBtn = document.getElementById('btn-delete-box');
+if (deleteBoxBtn) {
+  deleteBoxBtn.disabled = true;
+  on('box:selected', ({ id }) => { deleteBoxBtn.disabled = !id; });
+  deleteBoxBtn.addEventListener('click', async () => {
+    const hadFocus = deleteBoxBtn.contains(document.activeElement);
+    const deleted = await deleteSelectedBox();
+    // Disabling the button drops focus after a deletion — land it somewhere useful.
+    if (hadFocus && deleted) document.getElementById('btn-add-layer')?.focus();
+  });
+}
 document.getElementById('btn-config').addEventListener('click', () => fetch('/api/open-config'));
 
 // Import state for reset confirmation
@@ -58,16 +70,31 @@ initCanvas();
 // because restore dispatches change/click events and rebuilds boxes on the canvas.
 initSession();
 
-document.getElementById('btn-preview').addEventListener('click', () => {
+// Preview toggle — a real toggle: aria-pressed states it, the icon flips to
+// eye-off while boxes are hidden, and the label names the action.
+const previewBtn = document.getElementById('btn-preview');
+const EYE_ICON = '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>';
+const EYE_OFF_ICON = '<path d="m3 3 18 18M10.6 5.1C17.7 4.2 22 12 22 12a20 20 0 0 1-3.1 3.8M6.4 6.4A21 21 0 0 0 2 12s3.5 7 10 7a12 12 0 0 0 5.6-1.4"/>';
+function renderPreviewButton(enabled) {
+  previewBtn.classList.toggle('active', enabled);
+  previewBtn.setAttribute('aria-pressed', String(enabled));
+  previewBtn.setAttribute('aria-label', enabled ? 'Show boxes — exit preview' : 'Hide boxes — preview the image');
+  if (previewBtn.dataset.preview !== String(enabled)) {
+    previewBtn.dataset.preview = String(enabled);
+    previewBtn.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${enabled ? EYE_OFF_ICON : EYE_ICON}</svg>`;
+  }
+}
+renderPreviewButton(state.ui.previewMode);
+previewBtn.addEventListener('click', () => {
   const enabled = !state.ui.previewMode;
   setPreviewMode(enabled);
-  document.getElementById('btn-preview').classList.toggle('active', enabled);
+  renderPreviewButton(enabled);
 });
 
 on('canvas:reset', () => {
   if (state.ui.previewMode) {
     setPreviewMode(false);
-    document.getElementById('btn-preview').classList.remove('active');
+    renderPreviewButton(false);
   }
 });
 
@@ -124,6 +151,27 @@ document.addEventListener('click', (e) => {
 });
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && !queuePanel.hidden) setQueueOpen(false);
+});
+
+// Help dropdown — same contract as the queue panel above.
+const helpBtn = document.getElementById('btn-help');
+const helpPopover = document.getElementById('help-popover');
+function setHelpOpen(open) {
+  if (!open && helpPopover.contains(document.activeElement)) helpBtn.focus();
+  helpPopover.hidden = !open;
+  helpBtn.setAttribute('aria-expanded', String(open));
+}
+helpBtn.addEventListener('click', (e) => {
+  e.stopPropagation();
+  setHelpOpen(helpPopover.hidden);
+});
+document.addEventListener('click', (e) => {
+  if (!helpPopover.hidden && !helpPopover.contains(e.target) && e.target !== helpBtn) {
+    setHelpOpen(false);
+  }
+});
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !helpPopover.hidden) setHelpOpen(false);
 });
 
 window.addEventListener('resize', () => emit('canvas:relayout'));

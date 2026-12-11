@@ -1,5 +1,6 @@
 import { state } from './state.js';
 import { on, emit } from './events.js';
+import { appConfirm } from './confirm.js';
 
 const STORAGE_KEY = 'ideogram_style_presets';
 
@@ -74,10 +75,15 @@ export function initStylePresets() {
     renderEditor();
   });
 
-  document.getElementById('btn-delete-preset')?.addEventListener('click', () => {
+  document.getElementById('btn-delete-preset')?.addEventListener('click', async () => {
     const id = select.value;
     if (!id) return;
-    if (!confirm('Delete this preset?')) return;
+    const ok = await appConfirm('Delete this preset?', {
+      title: 'Delete preset',
+      confirmLabel: 'Delete',
+      danger: true,
+    });
+    if (!ok) return;
     const presets = load().filter(p => p.id !== id);
     save(presets);
     renderEditor();

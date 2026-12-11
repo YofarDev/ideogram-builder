@@ -5,6 +5,7 @@
 import { state, validCanvasSize } from './state.js';
 import { emit } from './events.js';
 import { restoreLorasFromMeta } from './lora.js';
+import { setIdeogram46Preset } from './settings-ideogram46.js';
 import { capabilitiesPending, isAvailable, presetLabel } from './moss-presets.js';
 import { showToast } from './toast.js';
 
@@ -27,6 +28,12 @@ export function restoreMeta(meta) {
 
     if (model === 'moss') {
         restoreMossMeta(meta);
+    } else if (model === 'ideogram46') {
+        // 4.6 presets are a separate set — never write them into the Ideogram-4 quality state.
+        if (meta.preset) {
+            setIdeogram46Preset(meta.preset);
+            localStorage.setItem('ideogram46_preset', state.ideogram46.preset);
+        }
     } else if (meta.preset) {
         state.preset = meta.preset;
         document.querySelectorAll('input[name="steps"]').forEach(r => {

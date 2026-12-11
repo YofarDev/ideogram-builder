@@ -35,11 +35,12 @@ Vanilla JS app for building Ideogram4 JSON image generation prompts. Canvas-base
 | `prompt-draft.js` | Preserve manual JSON-pane drafts separately from the generated editor prompt; draft indicator, revert and session capture | events |
 | `json-builder-moss.js` | MOSS layout/caption output + MOSS apply path (split of json-builder) | state, events, toast, prompt-moss |
 | `json-convert.js` | `#btn-convert-json` (⇄ in the JSON header): converts the pane's prompt Ideogram ↔ MOSS and applies it via `prompt:apply` (overwrites the target model's fields) | state, events, toast, prompt-convert |
-| `model.js` | Workspace switch (`#model-toggle`, Ideogram/MOSS), `model:set`/`model:changed` events, persistence | state, events |
+| `model.js` | Workspace switch (`#model-toggle`, Ideogram 4 / Ideogram 4.6 / MOSS), `model:set`/`model:changed` events, persistence | state, events |
 | `runpod.js` | RunPod serverless API calls: `runJob(snapshot)` submit + poll; moss → `runpod.endpoints.moss` | nothing |
 | `modal-accounts.js` | Top-toolbar Modal account picker + monthly usage badge; switches via `/api/modal/active` | events, toast |
 | `settings-box.js` | Box Properties form: type toggle (obj/text/character), text/desc/tags, X/Y/W/H (split of settings) | state, events |
 | `settings-custom-size.js` | Custom canvas size: "Custom…" aspect-ratio option + W×H inputs, ×16 validation, `canvas:custom-size` listener (split of settings) | state, events, toast |
+| `settings-ideogram46.js` | Ideogram 4.6 sampler preset (TurboTime / TurboTime 8 / Standard): persistence, radio sync on model switch (split of settings) | state, events |
 | `settings-moss.js` | MOSS fieldset: prompt format, caption/meta/canvas/negative, D4 seeding on model switch | state, events, toast, prompt-convert |
 | `settings-moss-cfg.js` | MOSS custom CFG override input: persistence, 1–10 validation, preset-default placeholder (split of settings-moss) | state, toast, moss-presets, settings-moss |
 | `prompt-moss.js` | Pure MOSS layout helpers: buildMossLayout/compileMoss/parseMoss/predicates (ComfyUI-matching maths) | nothing |
@@ -60,7 +61,7 @@ Vanilla JS app for building Ideogram4 JSON image generation prompts. Canvas-base
 | `collections-interactions.js` | Collection tab keys, disclosure/action focus, input bindings and prompt-edit shortcuts | collections-data, collections-drafts, events |
 | `ai-enhancer-moss.js` | MOSS prompts for the AI enhancer (layout draft / caption) + result validation | events, prompt-moss |
 | `vision-moss.js` | Vision result → `moss` payload conversion (ideogramGlobalsToMoss) | prompt-convert |
-| `modal.js` | Modal serverless API calls: `runJob(snapshot)` submit + poll (mirrors runpod.js) | nothing |
+| `modal.js` | Modal serverless API calls: `runJob(snapshot)` submit + poll (mirrors runpod.js); sends `model: 'ideogram46'` for 4.6 snapshots | events |
 | `backend.js` | Dispatcher — routes `runJob(snapshot)` to RunPod or Modal per `localStorage.ideogram_backend` | runpod, modal |
 | `queue.js` | Generation queue — enqueue, sequential worker, cancel and retry | state, events, backend, toast, queue-panel, queue-snapshot |
 | `queue-panel.js` | Persistent queue rows, visible failure recovery, keyboard focus through progress and removal | DOM only |
@@ -138,16 +139,18 @@ Vanilla JS app for building Ideogram4 JSON image generation prompts. Canvas-base
 
 ## RunPod Backend (`runpod/`)
 
-Serverless endpoints that run Ideogram-4 or MOSS-Image via ComfyUI in Docker containers. Jobs carry `model`: absent/`"ideogram"` → Ideogram-4 workflow, `"moss"` → MOSS workflow (presets Turbo/Fast/Quality resolved server-side; `negative_prompt` and multiples-of-16 dimensions).
+Serverless endpoints that run Ideogram-4 or MOSS-Image via ComfyUI in Docker containers. Jobs carry `model`: absent/`"ideogram"` → Ideogram-4 workflow, `"moss"` → MOSS workflow (presets Turbo/Fast/Quality resolved server-side; `negative_prompt` and multiples-of-16 dimensions), `"ideogram46"` → Ideogram 4.6 dev (Modal only; preset `TurboTime` / `TurboTime8` / `Standard` resolved server-side; sides 256–8192, multiples of 16, ≤ 4096×4096 px in total, ≤ 6:1).
 
 | File | Purpose |
 |------|---------|
 | `Dockerfile` | Ideogram-4 image: ComfyUI (latest) + KJNodes + rgthree + Ideogram-4 models |
 | `Dockerfile.moss` | MOSS-Image image: ComfyUI (pinned ≥ MOSS merge) + rgthree + MOSS models + DMD LoRA. Second RunPod endpoint, same repo |
+| `Dockerfile.ideogram46` | Ideogram 4.6 dev image (Modal only): ComfyUI pinned at v0.48.0 (first release with native 4.6) + official int8_convrot weights + TurboTime LoRA. The gated weights need a throwaway `IDEOGRAM46_HF_TOKEN` at deploy time (build argument; Modal's builder drops `RUN --mount=type=secret`) |
 | `handler.py` | Shared RunPod handler — accepts `model`, `import_json`, `width`, `height`, `preset`, `negative_prompt`, `loras` → returns base64 images + used `seed` |
 | `workflow_template_lora.json` | API-format ComfyUI workflow (lora-capable: rgthree Power Lora Loader, step presets). Live base, copied to `/workflow_template.json` in the image |
 | `workflow_template.json` | Original 17-node workflow — dormant fallback, not copied into the image |
 | `workflow_template_moss.json` | MOSS-Image workflow (UNET/CLIP/VAE loaders, DMD LoRA, SLG, KSampler), copied into the MOSS image only |
+| `workflow_template_ideogram46.json` | Ideogram 4.6 workflow (UNET/CLIP/VAE loaders, euler + BasicGuider — no CFG — `Ideogram4Scheduler` mu 1.25 / std 2.25 / alpha 0.25). User LoRAs chain through `LoraLoaderModelOnly` (only the `positive` strength applies); the TurboTime adapter is inserted ahead of them for the TurboTime presets |
 | `client.py` | CLI for sending requests to a RunPod endpoint (`--model`, `--preset`, `--negative`, `--prompt`) |
 | `modal_app.py` | Modal backend — hosts both images (Comfy, ComfyMoss) behind one web proxy. `POST /generate` (spawns job, returns `call_id`, routes on `payload.model`) and `GET /status/{call_id}` (polls result). Token-authed via shared secret. |
 | `example_prompt.json` | Sample Ideogram prompt JSON for testing |
@@ -159,6 +162,6 @@ Serverless endpoints that run Ideogram-4 or MOSS-Image via ComfyUI in Docker con
 
 ### Modal backend
 
-Both ComfyUI images hosted on Modal, one proxy app. Deploy: `modal deploy runpod/modal_app.py` (from repo root). Create the auth secret once: `modal secret create ideogram-builder AUTH_TOKEN=<value>` (+ `HF_TOKEN=<value>` for private-repo LoRA downloads). GPU defaults to `RTX-PRO-6000`; set `IDEOGRAM_GPU=...` at deploy to change. The proxy routes `{"model": "moss"}` requests to the `ComfyMoss` class, everything else to `Comfy`. User LoRAs live in the `ideogram-loras` Modal Volume mounted at `/comfyui/models/loras/user` on both classes (reloaded per job). UI toggle (RunPod/Modal) persists to `localStorage.ideogram_backend`; `src/backend.js` dispatches `runJob` accordingly.
+Both ComfyUI images hosted on Modal, one proxy app. Deploy: `modal deploy runpod/modal_app.py` (from repo root). Create the auth secret once: `modal secret create ideogram-builder AUTH_TOKEN=<value>` (+ `HF_TOKEN=<value>` for private-repo LoRA downloads). GPU defaults to `RTX-PRO-6000`; set `IDEOGRAM_GPU=...` at deploy to change. The proxy routes `{"model": "moss"}` requests to the `ComfyMoss` class, everything else to `Comfy`. User LoRAs live in the `ideogram-loras` Modal Volume mounted at `/comfyui/models/loras/user` on both classes (reloaded per job). UI toggle (RunPod/Modal) persists to `localStorage.ideogram_backend`; `src/backend.js` dispatches `runJob` accordingly. **Ideogram 4.6 has no RunPod endpoint**: `queue.js` refuses to enqueue it on the RunPod backend, and `modal_app.py` routes `{"model": "ideogram46"}` to the `ComfyIdeogram46` class (`runpod/Dockerfile.ideogram46`, same LoRA volume, GPU `IDEOGRAM46_GPU` defaulting to `IDEOGRAM_GPU`, optional `IDEOGRAM46_CACHED_IMAGE_ID`). Its 4.6 captions come straight from the Ideogram JSON builder — no magic-prompt rewriting.
 
 **Architecture:** The web proxy (`min_containers=1`, always warm) splits generation into submit + poll to avoid gateway timeouts on long-running jobs: `POST /generate` spawns the Comfy job via `.spawn()` and returns `{"call_id": "..."}` immediately; `GET /status/{call_id}` uses `FunctionCall.from_id()` + `get(timeout=0)` to poll. `src/modal.js` mirrors runpod.js's submit+poll loop (3s cadence, 15min timeout).

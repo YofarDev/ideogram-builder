@@ -1,4 +1,6 @@
 // Queue presentation keeps controls mounted while elapsed time changes.
+import { modelLabel } from './state.js';
+
 const icons = {
     queued: '<circle cx="12" cy="12" r="8"/><path d="M12 7v5l3 2"/>',
     blocked: '<path d="M9 5v14M15 5v14"/>',
@@ -38,7 +40,7 @@ function updateCard(row, job) {
     const status = running ? `Generating${job.elapsed != null ? ` · ${job.elapsed}s` : '…'}`
         : { queued: 'Queued', done: 'Done', failed: 'Failed', blocked: 'Waiting for backend' }[job.status];
     row.querySelector('.queue-status').textContent = status;
-    row.querySelector('.queue-recipe').textContent = `${job.snapshot.model === 'moss' ? 'MOSS' : 'Ideogram'} · ${job.snapshot.preset}`;
+    row.querySelector('.queue-recipe').textContent = `${modelLabel(job.snapshot.model)} · ${job.snapshot.preset}`;
     row.querySelector('.queue-seed').textContent = `seed ${job.serverSeed ?? job.snapshot.seed}`;
     const message = row.querySelector('.queue-error');
     message.textContent = error;
@@ -76,10 +78,19 @@ export function renderQueue(queue) {
     const panel = document.getElementById('queue-panel');
     if (!panel) return;
     const pending = queue.filter(job => ['queued', 'running', 'blocked'].includes(job.status)).length;
-    // Generate keeps a fixed label (no toolbar reflow mid-run); the Queue badge carries the count
-    document.getElementById('btn-queue')?.setAttribute('aria-label', pending ? `Queue, ${pending} pending` : 'Queue');
+    const failed = queue.filter(job => job.status === 'failed').length;
+    // Generate keeps a fixed label (no toolbar reflow mid-run); the Queue badge carries the count.
+    // Failed jobs keep the badge too (marked .failed) — a spent failure must not hide itself.
+    document.getElementById('btn-queue')?.setAttribute('aria-label',
+        pending && failed ? `Queue, ${pending} pending, ${failed} failed`
+            : pending ? `Queue, ${pending} pending`
+            : failed ? `Queue, ${failed} failed` : 'Queue');
     const badge = document.getElementById('queue-badge');
-    if (badge) { badge.textContent = pending; badge.hidden = !pending; }
+    if (badge) {
+        badge.textContent = pending + failed;
+        badge.hidden = pending + failed === 0;
+        badge.classList.toggle('failed', pending === 0 && failed > 0);
+    }
     panel.setAttribute('aria-label', queue.length ? 'Generation queue' : 'Generation queue is empty');
     const rows = new Map([...panel.children].map(row => [Number(row.dataset.id), row]));
     const ids = new Set(queue.map(job => job.id));

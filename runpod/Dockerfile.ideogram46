@@ -1,0 +1,54 @@
+FROM runpod/worker-comfyui:5.8.5-base
+
+# Ideogram-4.6 worker image (Modal only). Separate from the Ideogram-4 image so
+# its ComfyUI pin never moves: 4.6 needs native support, which landed in
+# ComfyUI v0.48.0 (Ideogram46 model class, the alpha-aware Ideogram4Scheduler).
+ARG COMFY_REVISION=96489a738aa2b10cf8505d63348543d5d9e0595a
+RUN rm -rf /comfyui && \
+    git clone https://github.com/comfyanonymous/ComfyUI.git /comfyui && \
+    cd /comfyui && \
+    git checkout ${COMFY_REVISION} && \
+    pip install -r requirements.txt && \
+    pip check
+
+# Official ComfyUI weight pack (gated: the build token's account must have
+# accepted ideogram-ai/Ideogram-4.6-dev-Comfy). int8_convrot DiT + encoder is
+# the pack's 24 GB-GPU route. Modal's builder does not support BuildKit secret
+# mounts (it drops `RUN --mount=type=secret` and the step runs with no token),
+# so the token arrives as a build argument. Its scope is this one layer only —
+# it is never ENV, never written to disk, and does not outlive the step — but
+# build args are weaker than secret mounts: pass a throwaway token
+# (IDEOGRAM46_HF_TOKEN at deploy time) and revoke it once the image is built.
+ARG HF_TOKEN
+RUN test -n "$HF_TOKEN" || { echo "HF_TOKEN build argument is required (gated weights); set IDEOGRAM46_HF_TOKEN and redeploy" >&2; exit 1; }
+RUN HF_TOKEN="$HF_TOKEN" python - <<'EOF'
+import os
+from huggingface_hub import hf_hub_download
+
+repo, rev = "ideogram-ai/Ideogram-4.6-dev-Comfy", "d93b2476272e07ca999f8931ed950b7d8691c2ac"
+token = os.environ["HF_TOKEN"]
+for name in (
+    "diffusion_models/ideogram_4.6_int8_convrot.safetensors",
+    "text_encoders/qwen3vl_8b_int8_convrot.safetensors",
+    "vae/flux2-vae.safetensors",
+):
+    path = hf_hub_download(repo_id=repo, filename=name, revision=rev, token=token,
+                           local_dir="/comfyui/models")
+    print("fetched", path, os.path.getsize(path))
+EOF
+
+# TurboTime few-step transfer LoRA (community, experimental): the TurboTime
+# presets run the official int8 DiT with this adapter at strength 1.
+RUN mkdir -p /comfyui/models/loras/control /comfyui/models/loras/user && \
+    wget -q -O /comfyui/models/loras/control/ideogram_4_turbotime_v1.safetensors \
+    https://huggingface.co/akhaliq/Ideogram-4.6-dev-TurboTime/resolve/a7d162818ee7f92a3f5a44dbc91aaad69a9cccdb/ideogram_4_turbotime_v1.safetensors && \
+    echo "e44a95e54b417d90492538f0bdfdb73be4f2234399035a10fa53f534399672ef  /comfyui/models/loras/control/ideogram_4_turbotime_v1.safetensors" | sha256sum -c -
+
+# Dockerfile lives in runpod/ but build context is repo root. Same shared
+# handler as the other images; only the 4.6 template ships here.
+COPY runpod/handler.py /handler.py
+COPY runpod/workflow_template_ideogram46.json /workflow_template_ideogram46.json
+
+RUN pip check && pip freeze > /ideogram46-build-freeze.txt
+
+CMD ["/start.sh"]

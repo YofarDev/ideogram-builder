@@ -135,6 +135,8 @@ it('moves keyboard focus to a neighbouring control when removing a job', async (
     const runJob = vi.fn().mockResolvedValue(result);
     const { queue } = await setup(runJob);
     queue.enqueue();
+    // Distinct prompts so the double-click debounce (F16) keeps both jobs.
+    document.getElementById('json-output').value = '{"high_level_description":"second prompt"}';
     queue.enqueue();
     await vi.waitFor(() => expect(document.querySelectorAll('.queue-done')).toHaveLength(2));
     const remove = document.querySelector('[data-id="2"] .queue-remove');

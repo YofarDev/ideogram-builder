@@ -13,7 +13,7 @@ beforeEach(() => {
   localStorage.clear();
   localStorage.setItem('ideogram_backend', 'modal');
   document.body.innerHTML = `<button id="btn-generate-image"></button>
-    <textarea id="json-output">{}</textarea><div id="queue-panel"></div>
+    <textarea id="json-output">{"high_level_description":"capability test"}</textarea><div id="queue-panel"></div>
     <div id="generate-status"></div><div id="toast-container"></div>`;
 });
 afterEach(() => vi.unstubAllGlobals());

@@ -61,6 +61,8 @@ The active MOSS pill in the top-bar model switch fills `oklch(72% 0.09 145)` (gr
 - **Body:** DM Sans. 13px base, 1.5 line-height. Optical sizing 9..40.
 - **Mono:** DM Mono. 11.5px for JSON output. Weight 400.
 
+All three families are self-hosted in `fonts/` (latin WOFF2; DM Sans as a variable font) and declared with `@font-face` in `index.html` — no font CDN, so the tool renders correctly offline. 11px is the size floor for any text, including badges and uppercase meta labels.
+
 Hierarchy is carried by family swap (display vs body) and weight contrast (400 vs 500/600), not by scale alone.
 
 - **Toolbar control labels** (Seed, Str, AI Model, Aspect Ratio, Vision Model, Pipeline, Bbox): 11px, weight 500, uppercase, `letter-spacing: 0.06em`, `--text-label`. One treatment everywhere; never serif, never mixed sizes.

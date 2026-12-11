@@ -16,6 +16,10 @@ async function getConfig() {
  * @returns {Promise<{ dataUrl: string, imageUrl: string }>}
  */
 export async function runJob(snapshot, { onStatus, signal } = {}) {
+    // 4.6 only has a Modal worker image; no RunPod endpoint serves it.
+    if (snapshot.model === 'ideogram46') {
+        throw new Error('Ideogram 4.6 runs on the Modal backend only. Switch the backend toggle to Modal, then retry from the queue.');
+    }
     const { api_key, endpoint_id, endpoints } = await getConfig();
     // MOSS runs on its own endpoint (runpod.endpoints.moss); Ideogram and
     // untyped snapshots fall back to the shared endpoint_id.

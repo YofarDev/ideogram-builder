@@ -94,6 +94,7 @@ export async function runJob(snapshot, { onStatus, signal } = {}) {
                 turbo_strength: snapshot.turboStrength,
                 loras: snapshot.loras,
                 seed: snapshot.seed,
+                ...(snapshot.model === 'ideogram46' ? { model: 'ideogram46' } : {}),
                 ...(snapshot.model === 'moss' ? {
                     model: 'moss',
                     negative_prompt: snapshot.negativePrompt ?? '',

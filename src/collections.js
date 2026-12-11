@@ -4,6 +4,7 @@
 import { on, emit } from './events.js';
 import { showToast } from './toast.js';
 import { state } from './state.js';
+import { appConfirm } from './confirm.js';
 import { render } from './collections-ui.js';
 import { bindCollectionFiles } from './collections-io.js';
 import { saveEdit, cancelEdit, bindCollectionRename } from './collections-edit.js';
@@ -40,19 +41,35 @@ export function loadItemToEditor(itemId) {
   const out = document.getElementById('json-output');
   if (out) out.value = resolved;
   if (format === 'caption') emit('model:set', { model: 'moss', seed: false });
+  // Ideogram 4 and 4.6 share the JSON format; loading an item follows its model.
+  if (format === 'ideogram' && detectModel(it) !== state.model) {
+    emit('model:set', { model: detectModel(it), seed: false });
+  }
   emit('prompt:apply', { raw: resolved });
   if (it.imageUrl) emit('image:ready', { imageUrl: it.imageUrl, skipSave: true });
   document.getElementById('tab-btn-editor')?.click();
   emit('canvas:relayout');
 }
 
-export function generateCollection() {
+export async function generateCollection() {
   const c = getActive();
-  if (!c || c.items.length === 0) { showToast('Collection is empty.', 'error'); return; }
+  if (!c || c.items.length === 0) { showToast('Collection is empty.', 'error'); return false; }
   const missing = [...new Set(c.items.flatMap(item => missingTokens(item.id, item.importJson)))];
-  if (missing.length) { showToast(`Fill the variables before generating: ${missing.join(', ')}.`, 'error'); return; }
+  if (missing.length) { showToast(`Fill the variables before generating: ${missing.join(', ')}.`, 'error'); return false; }
+  const count = c.items.length;
+  if (count > 1) {
+    // Batch spends are confirmed up front: this starts N paid jobs at once.
+    const backend = localStorage.getItem('ideogram_backend') === 'modal' ? 'Modal' : 'RunPod';
+    const ok = await appConfirm(`Generate ${count} images? This starts ${count} jobs on ${backend}.`, {
+      title: 'Generate collection',
+      confirmLabel: `Generate ${count}`,
+      danger: true,
+    });
+    if (!ok) return false;
+  }
   c.items.forEach(i => emit('queue:enqueue', { importJson: resolveTokens(i.id, i.importJson), model: detectModel(i) }));
-  showToast(`Queued ${c.items.length} jobs from "${c.name}".`, 'success');
+  showToast(`Queued ${count} jobs from "${c.name}".`, 'success');
+  return true;
 }
 
 function bind() {
@@ -64,11 +81,16 @@ function bind() {
 
   bindCollectionRename();
 
-  document.getElementById('btn-collection-delete')?.addEventListener('click', () => {
+  document.getElementById('btn-collection-delete')?.addEventListener('click', async () => {
     const c = getActive();
     if (!c) return;
     const name = c.name;
-    if (confirm(`Delete collection "${name}"? This cannot be undone.`)) {
+    const ok = await appConfirm(`Delete collection "${name}"? This cannot be undone.`, {
+      title: 'Delete collection',
+      confirmLabel: 'Delete',
+      danger: true,
+    });
+    if (ok) {
       deleteActive();
       showToast(`Deleted "${name}".`, 'info');
     }
@@ -82,9 +104,10 @@ function bind() {
     else showToast('Create a collection first.', 'error');
   });
 
-  document.getElementById('btn-collection-generate')?.addEventListener('click', () => {
-    generateCollection();
-    document.getElementById('tab-btn-editor')?.click();
+  document.getElementById('btn-collection-generate')?.addEventListener('click', async () => {
+    // The editor tab opens only after the batch is actually queued (a
+    // cancelled confirm stays on the collection).
+    if (await generateCollection()) document.getElementById('tab-btn-editor')?.click();
   });
 
   document.getElementById('btn-add-to-collection')?.addEventListener('click', () => {

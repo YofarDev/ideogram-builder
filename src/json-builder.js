@@ -164,7 +164,7 @@ async function readClipboard() {
 
 function flashError(btn) {
   if (!btn) return;
-  btn.style.color = 'var(--danger)';
+  btn.style.color = 'var(--danger-text)';
   setTimeout(() => { btn.style.color = ''; }, 1200);
 }
 

@@ -6,7 +6,7 @@ import { drawPreview } from './collections-preview.js';
 import { collections, activeId, expandedId } from './collections-data.js';
 import { escapeHtml, escapeAttribute } from './escape-html.js';
 import { isMossJson, parseMoss } from './prompt-moss.js';
-import { state } from './state.js';
+import { state, modelLabel } from './state.js';
 import { renderDetail } from './collections-detail.js';
 import { hasDraft } from './collections-drafts.js';
 
@@ -118,7 +118,7 @@ function renderItems() {
     const title = itemTitle(item);
     const mode = els[0]?.type || '\u2014';
     const open = item.id === expandedId;
-    const modelChip = detectModel(item) === 'moss' ? 'MOSS' : 'Ideogram';
+    const modelChip = modelLabel(detectModel(item));
     return `
       <article class="coll-card${open ? ' expanded' : ''}" data-card="${item.id}">
         <div class="coll-card-head">

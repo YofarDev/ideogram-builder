@@ -92,7 +92,10 @@ export function initCanvasEvents() {
   on('box:desc', ({ id }) => {
     const box = state.boxes.find(b => b.id === id);
     const label = document.getElementById(id)?.querySelector('.box-label');
-    if (box && label) label.textContent = box.text || box.desc || '';
+    if (box && label) {
+      label.textContent = box.text || box.desc || '';
+      label.title = box.text || box.desc || '';
+    }
   });
 
   on('layers:reordered', () => reorderBoxes());

@@ -9,9 +9,11 @@ import { showToast } from './toast.js';
 /** Capture the MOSS config from the live DOM (only meaningful in moss mode). */
 export function captureMossConfig() {
   const el = (id) => document.getElementById(id);
+  const isMoss = document.body.dataset.model === 'moss';
   return {
-    model: document.body.dataset.model === 'moss' ? MODEL_MOSS : 'ideogram',
-    ...(document.body.dataset.model === 'moss' ? {
+    // Read from the body attribute like the MOSS fields below
+    model: document.body.dataset.model === 'ideogram46' ? 'ideogram46' : isMoss ? MODEL_MOSS : 'ideogram',
+    ...(isMoss ? {
       mossPreset: document.querySelector('input[name="moss_preset"]:checked')?.value || 'Fast',
       mossCfg: state.moss.cfg ?? null,
       mossPromptMode: document.body.dataset.mossPrompt === 'caption' ? 'caption' : 'layout',

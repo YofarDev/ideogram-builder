@@ -89,13 +89,17 @@ describe('initPalette', () => {
     expect(box.colors.length).toBe(5)
   })
 
-  it('clicking swatch removes global color', async () => {
+  it('swatch tap keeps the color; only the swatch-remove button removes it', async () => {
     const { initPalette } = await import('../palette.js')
     initPalette()
     state.globalPalette = ['#FF0000', '#00FF00']
     emit('state:loaded', { json: { style_description: { color_palette: ['#FF0000'] } } })
     const swatch = document.querySelector('#global-colors .swatch')
     if (swatch) swatch.click()
+    expect(state.globalPalette).toEqual(['#FF0000'])
+    const remove = document.querySelector('#global-colors .swatch-remove')
+    expect(remove.getAttribute('aria-label')).toBe('Remove color #FF0000')
+    remove.click()
     expect(state.globalPalette).toEqual([])
   })
 

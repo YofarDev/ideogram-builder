@@ -3,6 +3,7 @@ import { on, emit } from './events.js';
 import { initRecaption } from './settings-recaption.js';
 import { initBoxForm } from './settings-box.js';
 import { CUSTOM_AR_VALUE, readCustomBase, syncCustomRow, initCustomSizeControls } from './settings-custom-size.js';
+import { initIdeogram46Preset } from './settings-ideogram46.js';
 
 function round16(v) {
   return Math.round(v / 16) * 16;
@@ -202,6 +203,7 @@ export function initSettings() {
     }
   });
 
+  initIdeogram46Preset();
   initRecaption();
   initBoxForm();
 

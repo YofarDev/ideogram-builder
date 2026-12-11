@@ -30,6 +30,8 @@ async function loadCollections(mocks = {}) {
   vi.doMock('../events.js', () => ({ emit: mocks.emit ?? vi.fn(), on: mocks.on ?? vi.fn() }))
   vi.doMock('../toast.js', () => ({ showToast: mocks.showToast ?? vi.fn() }))
   vi.doMock('../queue.js', () => ({ enqueueImportJson: mocks.enqueueImportJson ?? vi.fn() }))
+  // Batch generation confirms through appConfirm before spending (F4).
+  vi.doMock('../confirm.js', () => ({ appConfirm: mocks.appConfirm ?? vi.fn(async () => true) }))
   return import('../collections.js')
 }
 
@@ -84,17 +86,42 @@ describe('collections data layer', () => {
   it('generateCollection emits queue:enqueue for each item and shows error on empty', async () => {
     const emit = vi.fn()
     const showToast = vi.fn()
-    const mod = await loadCollections({ emit, showToast })
+    const appConfirm = vi.fn(async () => true)
+    const mod = await loadCollections({ emit, showToast, appConfirm })
     mod.createCollection('Batch')
     mod.addItem('{"high_level_description":"one"}')
     mod.addItem('{"high_level_description":"two"}')
     emit.mockClear()
-    mod.generateCollection()
+    await mod.generateCollection()
+    expect(appConfirm).toHaveBeenCalledTimes(1)
+    expect(appConfirm.mock.calls[0][0]).toContain('This starts 2 jobs on')
     expect(emit).toHaveBeenCalledTimes(2)
     expect(emit).toHaveBeenCalledWith('queue:enqueue', expect.objectContaining({ importJson: expect.any(String) }))
     mod.createCollection('Empty')
-    mod.generateCollection()
+    await mod.generateCollection()
     expect(showToast).toHaveBeenCalledWith(expect.stringContaining('empty'), 'error')
+  })
+
+  it('generateCollection queues a single item without a confirm and honours a cancelled confirm', async () => {
+    const emit = vi.fn()
+    const appConfirm = vi.fn(async () => false)
+    const mod = await loadCollections({ emit, appConfirm })
+    mod.createCollection('Solo')
+    mod.addItem('{"high_level_description":"only"}')
+    emit.mockClear()
+    await mod.generateCollection()
+    expect(appConfirm).not.toHaveBeenCalled()   // single job needs no batch confirm
+    expect(emit).toHaveBeenCalledWith('queue:enqueue', expect.anything())
+
+    const appConfirmNo = vi.fn(async () => false)
+    const emitNo = vi.fn()
+    const mod2 = await loadCollections({ emit: emitNo, appConfirm: appConfirmNo })
+    mod2.createCollection('Cancelled')
+    mod2.addItem('{"high_level_description":"a"}')
+    mod2.addItem('{"high_level_description":"b"}')
+    emitNo.mockClear()
+    await mod2.generateCollection()
+    expect(emitNo).not.toHaveBeenCalled()       // cancel enqueues nothing
   })
 
   it('duplicateItem clones an item with a new id, inserted after the source', async () => {
@@ -180,7 +207,7 @@ describe('per-model items (D2)', () => {
     mod.addItem(IDEOGRAM_JSON)
     mod.addItem(MOSS_LAYOUT)
     emit.mockClear()
-    mod.generateCollection()
+    await mod.generateCollection()
     const models = emit.mock.calls.filter(c => c[0] === 'queue:enqueue').map(c => c[1].model)
     expect(models).toEqual(['ideogram', 'moss'])
   })

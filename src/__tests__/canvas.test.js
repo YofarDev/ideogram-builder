@@ -204,8 +204,27 @@ describe('canvas', () => {
     expect(document.querySelector('.canvas-container').classList.contains('preview-mode')).toBe(false)
   })
 
-  it('state:loaded creates box DOM for each element', () => {
-    emit('state:loaded', {
+  it('deleteSelectedBox confirms in-app, then removes the selected box', async () => {
+    emit('box:create')
+    expect(document.querySelectorAll('.bounding-box')).toHaveLength(1)
+    // Cancel keeps the box.
+    const cancelled = canvasModule.deleteSelectedBox()
+    await vi.waitFor(() => expect(document.querySelector('.confirm-overlay')).not.toBeNull())
+    expect(document.querySelector('.confirm-message').textContent).toContain('cannot be undone')
+    document.querySelector('.confirm-actions .btn-secondary').click()
+    await expect(cancelled).resolves.toBe(false)
+    expect(state.boxes).toHaveLength(1)
+    // Confirming deletes it and clears the selection.
+    const confirmed = canvasModule.deleteSelectedBox()
+    await vi.waitFor(() => expect(document.querySelector('.confirm-overlay')).not.toBeNull())
+    document.querySelector('.confirm-actions .btn-danger').click()
+    await expect(confirmed).resolves.toBe(true)
+    expect(state.boxes).toHaveLength(0)
+    expect(state.selectedBoxId).toBeNull()
+    expect(document.querySelectorAll('.bounding-box')).toHaveLength(0)
+  })
+
+  it('state:loaded creates box DOM for each element', () => {    emit('state:loaded', {
       json: {
         compositional_deconstruction: {
           elements: [
